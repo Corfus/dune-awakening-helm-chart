@@ -2253,7 +2253,7 @@ spec:
           key: fls-apikey
           name: server-gateway-secret
         build:
-          revision: {{ .Values.images.game.revision | int64 }}
+          revision: {{ include "dune.gameRevision" . }}
         configFiles:
           mountPath: /etc/app/conf.d
         dataCenter: Europe

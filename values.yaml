@@ -5,9 +5,8 @@ images:
   operators:
     version: v1.7.0
   game:
+    # Required tag; the numeric prefix supplies the advertised gateway revision.
     version: 2194562-0-shipping
-    # Must match the game build advertised to Funcom.
-    revision: 2194562
   postgres:
     version: 17.4-alpine-fc-13
   yq:

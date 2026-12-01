@@ -50,17 +50,15 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "version",
-            "revision"
+            "version"
           ],
           "properties": {
             "version": {
               "type": "string",
-              "minLength": 1
-            },
-            "revision": {
-              "type": "integer",
-              "minimum": 1
+              "minLength": 1,
+              "pattern": "^[1-9][0-9]*-[A-Za-z0-9_][A-Za-z0-9_.-]*$",
+              "maxLength": 128,
+              "description": "Game image tag beginning with the numeric build revision, for example 2194562-0-shipping."
             }
           }
         },

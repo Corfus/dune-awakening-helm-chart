@@ -134,7 +134,6 @@ images:
     version: "v1.7.0"
   game:
     version: "2194562-0-shipping"
-    revision: 2194562
   postgres:
     version: "17.4-alpine-fc-13"
 ```
@@ -150,7 +149,9 @@ Auxiliary images have separate registry and version values under `images.yq`,
 `mikefarah/yq`, `library/python`, `ankane/pghero` and `filebrowser/filebrowser`.
 Unknown keys in `images` are rejected, including attempts to set image names.
 
-Update the game revision together with its version. Coordinate upstream changes
+`images.game.version` is required and must start with a positive numeric build
+revision followed by a hyphen, such as `2194562-0-shipping`. The gateway revision
+is extracted automatically (`2194562` in this example). Coordinate upstream changes
 with CRDs, operator flags, webhook paths, the BattleGroup template and image pins;
 changing a tag alone does not migrate schemas. Values determine the rendered
 image references.

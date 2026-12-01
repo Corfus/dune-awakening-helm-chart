@@ -287,11 +287,30 @@ class WorldSettingsTests(unittest.TestCase):
         return {item['map']: item['resources']
                 for item in world['spec']['serverGroup']['template']['spec']['sets']}
 
+    def test_game_version_derives_gateway_revision(self):
+        result = render(json.dumps({'images': {'game': {'version': '3456789-1-shipping'}}}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        template = next(obj for obj in yaml.safe_load_all(result.stdout)
+                        if obj and obj.get('metadata', {}).get('name') == 'dune-battlegroup-template')
+        world = yaml.safe_load(template['data']['battlegroup.yaml'])
+        revision = world['spec']['utilities']['serverGateway']['spec']['build']['revision']
+        self.assertIsInstance(revision, int)
+        self.assertEqual(revision, 3456789)
+        self.assertIn('seabass-server:3456789-1-shipping', result.stdout)
+
+    def test_invalid_game_versions_and_obsolete_revision_are_rejected(self):
+        for game in ({'version': None}, {'version': ''}, {'version': 'latest'},
+                     {'version': '0-0-shipping'}, {'version': '123bad-shipping'},
+                     {'version': 123}, {'revision': 123}):
+            with self.subTest(game=game):
+                result = render(json.dumps({'images': {'game': game}}))
+                self.assertNotEqual(result.returncode, 0)
+
     def test_blood_and_ice_map_transfer_wiring(self):
         world = self.world({})['spec']
         revision = world['utilities']['serverGateway']['spec']['build']['revision']
         self.assertIsInstance(revision, int)
-        self.assertEqual(revision, yaml.safe_load((ROOT / 'values.yaml').read_text())['images']['game']['revision'])
+        self.assertEqual(revision, int(yaml.safe_load((ROOT / 'values.yaml').read_text())['images']['game']['version'].split('-')[0]))
         partitions = world['database']['template']['spec']['deployment']['spec']['worldPartitions']
         ids = [part['id'] for entry in partitions for part in entry['partitions']]
         self.assertEqual(len(ids), len(set(ids)), 'Database partition IDs must be unique')
