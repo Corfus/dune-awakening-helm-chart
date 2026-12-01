@@ -1,0 +1,119 @@
+{{- if and .Values.backups.enabled .Values.backups.retention.enabled }}
+{{- if not (semverCompare ">=1.27.0-0" .Capabilities.KubeVersion.Version) }}
+{{- fail "Backup retention requires Kubernetes 1.27+ for CronJob UTC timeZone; set backups.retention.enabled=false on older clusters" }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dune-backup-retention
+  namespace: {{ .Release.Namespace | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dune-backup-retention
+  namespace: {{ .Release.Namespace | quote }}
+rules:
+  - apiGroups: [igw.funcom.com]
+    resources: [databasebackups, databaserestores]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dune-backup-retention
+  namespace: {{ .Release.Namespace | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dune-backup-retention
+subjects:
+  - kind: ServiceAccount
+    name: dune-backup-retention
+    namespace: {{ .Release.Namespace | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dune-backup-retention
+  namespace: {{ .Release.Namespace | quote }}
+data:
+  prune-backups.py: |
+{{ .Files.Get "files/prune-backups.py" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: dune-backup-retention
+  namespace: {{ .Release.Namespace | quote }}
+spec:
+  schedule: {{ .Values.backups.retention.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: dune-backup-retention
+        spec:
+          serviceAccountName: dune-backup-retention
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+{{- with .Values.nodeSelector }}
+          nodeSelector:
+{{ toYaml . | indent 12 }}
+{{- end }}
+          containers:
+            - name: retention
+              image: {{ printf "%s/igw-postgres:%s" (trimSuffix "/" .Values.images.registry) .Values.images.postgres.version | quote }}
+              command: [python3, /scripts/prune-backups.py]
+              envFrom:
+                - secretRef:
+                    name: dune-backup-config
+                - secretRef:
+                    name: {{ .Values.backups.existingSecret | quote }}
+              env:
+                - name: WORLD_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.credentials.existingSecret | quote }}
+                      key: world-id
+                - name: POD_NAMESPACE
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.namespace
+                - name: KEEP_LAST
+                  value: {{ .Values.backups.retention.keepLast | quote }}
+                - name: DRY_RUN
+                  value: {{ .Values.backups.retention.dryRun | quote }}
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {memory: 512Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: script
+              configMap:
+                name: dune-backup-retention
+            - name: tmp
+              emptyDir: {}
+{{- end }}

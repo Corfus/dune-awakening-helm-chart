@@ -83,8 +83,9 @@ for obj in objects:
         assert any(binding['kind'] == 'RoleBinding' and
                    binding['roleRef'] == dict(obj['roleRef'], kind='Role') and
                    binding['subjects'] == obj['subjects'] for binding in objects)
-    if obj['kind'] in ('Deployment', 'Job'):
-        pod = obj['spec']['template']['spec']
+    if obj['kind'] in ('Deployment', 'Job', 'CronJob'):
+        workload = obj['spec']['jobTemplate'] if obj['kind'] == 'CronJob' else obj
+        pod = workload['spec']['template']['spec']
         assert pod['securityContext']['runAsNonRoot'] is True
         assert pod['securityContext']['seccompProfile']['type'] == 'RuntimeDefault'
         for container in pod.get('initContainers', []) + pod['containers']:

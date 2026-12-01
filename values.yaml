@@ -5,9 +5,9 @@ images:
   operators:
     version: v1.7.0
   game:
-    version: 2162777-0-shipping
+    version: 2194562-0-shipping
     # Must match the game build advertised to Funcom.
-    revision: 2162777
+    revision: 2194562
   postgres:
     version: 17.4-alpine-fc-13
   yq:
@@ -68,6 +68,13 @@ backups:
   # igw.funcom.com/backup-credentials: <this Secret name>.
   existingSecret: dune-backup-credentials
   bucket: dune-backups
+  retention:
+    enabled: true
+    # Counts successful full backups, including manual backups; not days.
+    keepLast: 7
+    # Run after the full backup schedule. Requires Kubernetes 1.27+ for UTC.
+    schedule: "0 6 * * *"
+    dryRun: false
   storage:
     class: ""
     size: 100Gi

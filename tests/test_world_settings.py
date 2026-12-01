@@ -71,7 +71,7 @@ ENUMS = {
     'playerDeathLootRule': ('PlayerDeathLootRule', ('DependsOnSecurityZone', 'NeverAllowOtherPlayers', 'AlwaysAllowOtherPlayers'), 'DependsOnSecurityZone'),
 }
 LARGE_MAPS = {
-    'Survival_1': '12Gi', 'DeepDesert_1': '15Gi',
+    'PolarCap_1': '14Gi', 'Survival_1': '12Gi', 'DeepDesert_1': '15Gi',
     'DLC_Story_LostHarvest_EcolabA': '3Gi', 'CB_Dungeon_Hephaestus': '3Gi',
     'CB_Dungeon_OldCarthag': '3Gi', 'Story_Faction_Outpost_Atre': '3Gi',
     'Story_Faction_Outpost_Hark': '3Gi', 'Story_HeighlinerDungeon': '3Gi',
@@ -146,8 +146,10 @@ class WorldSettingsTests(unittest.TestCase):
             elif name == 'maxBases':
                 if value is None:
                     self.assertNotIn('FiefdomLimit', custom)
+                    self.assertNotIn('bOverrideFiefdomMapLimits', custom)
                 else:
                     self.assertEqual(custom.getint('FiefdomLimit'), value)
+                    self.assertTrue(custom.getboolean('bOverrideFiefdomMapLimits'))
         if 'gatheringMultiplier' in values:
             for key in ('Dune.GlobalMiningOutputMultiplier', 'Dune.GlobalVehicleMiningOutputMultiplier'):
                 self.assertEqual(float(engine[key]), values['gatheringMultiplier'])
@@ -285,9 +287,38 @@ class WorldSettingsTests(unittest.TestCase):
         return {item['map']: item['resources']
                 for item in world['spec']['serverGroup']['template']['spec']['sets']}
 
+    def test_blood_and_ice_map_transfer_wiring(self):
+        world = self.world({})['spec']
+        revision = world['utilities']['serverGateway']['spec']['build']['revision']
+        self.assertIsInstance(revision, int)
+        self.assertEqual(revision, yaml.safe_load((ROOT / 'values.yaml').read_text())['images']['game']['revision'])
+        partitions = world['database']['template']['spec']['deployment']['spec']['worldPartitions']
+        ids = [part['id'] for entry in partitions for part in entry['partitions']]
+        self.assertEqual(len(ids), len(set(ids)), 'Database partition IDs must be unique')
+        by_map = {entry['map']: entry for entry in partitions}
+        sets = {entry['map']: entry for entry in world['serverGroup']['template']['spec']['sets']}
+        director = configparser.ConfigParser()
+        director.optionxform = str
+        director.read_string(world['utilities']['director']['spec']['configFiles']['files']['director.ini'])
+        for name, partition_id, memory in (
+                ('CB_Dungeon_TheFacility', 36, '2Gi'),
+                ('CB_Halloween_Event_Shipwreck_01', 37, '2Gi'),
+                ('PolarCap_1', 38, '14Gi')):
+            with self.subTest(map=name):
+                self.assertEqual(by_map[name]['partitions'][0]['id'], partition_id)
+                server = sets[name]
+                self.assertEqual(server['resources']['limits']['memory'], memory)
+                self.assertTrue(server['dedicatedScaling'])
+                self.assertEqual(server['readinessPollMode'], 'ServerStats')
+                self.assertEqual(server['replicas'], 0)
+                self.assertEqual(server['schedulerName'], 'default-scheduler')
+                self.assertEqual(director[f' {name} ']['NumExtraServers'], '0')
+        self.assertEqual(director[' InstancingModes ']['PolarCap_1'], 'ClassicalInstancing')
+        self.assertEqual(director[' PolarCap_1 ']['MinServers'], '0')
+
     def test_default_resources_for_every_map(self):
         maps = self.maps({})
-        self.assertEqual(len(maps), 35)
+        self.assertEqual(len(maps), 38)
         self.assertTrue(set(LARGE_MAPS) <= set(maps))
         for name, resources in maps.items():
             self.assertEqual(resources, {'limits': {'memory': LARGE_MAPS.get(name, '2Gi')}})

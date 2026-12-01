@@ -87,7 +87,7 @@ above, download and install the chart archive. Choose an available release from
 [GitHub releases](https://github.com/Corfus/dune-awakening-helm-chart/releases):
 
 ```bash
-CHART_VERSION=0.2.6
+CHART_VERSION=0.4.0
 CHART_TAG="v${CHART_VERSION}" # Use the release's exact tag, including any v prefix.
 curl --fail --location \
   "https://github.com/Corfus/dune-awakening-helm-chart/releases/download/${CHART_TAG}/dune-awakening-${CHART_VERSION}.tgz" \
@@ -117,12 +117,12 @@ steamcmd \
   +quit
 ```
 
-The chart's current game image pin is `2162777-0-shipping` (depot manifest
-`6252913279158604722`); its operator image pin is `v1.7.0`. Use the downloaded
+The chart's current game image pin is `2194562-0-shipping` (depot manifest
+`2932948598877160302`); its operator image pin is `v1.7.0`. Use the downloaded
 package and the corresponding operator artifacts in your image build/publish
 process, tagging the resulting images with the versions configured in the chart.
 For example, a published game image might be
-`registry.example.com/dune-awakening-images/seabass-server:2162777-0-shipping`;
+`registry.example.com/dune-awakening-images/seabass-server:2194562-0-shipping`;
 set `images.registry` to `registry.example.com/dune-awakening-images`.
 See [Image configuration](#image-configuration) below for the full list of
 image names and tags the chart expects.
@@ -133,14 +133,14 @@ images:
   operators:
     version: "v1.7.0"
   game:
-    version: "2162777-0-shipping"
-    revision: 2162777
+    version: "2194562-0-shipping"
+    revision: 2194562
   postgres:
     version: "17.4-alpine-fc-13"
 ```
 
 This renders images such as
-`registry.example.com/dune-awakening-images/seabass-server:2162777-0-shipping`.
+`registry.example.com/dune-awakening-images/seabass-server:2194562-0-shipping`.
 The same registry supplies all four `igw-k8s-*-operator` images, `igw-postgres`,
 `seabass-server`, `seabass-server-bg-director`, `seabass-server-rabbitmq`,
 `seabass-server-gateway` and `seabass-server-text-router`.
@@ -247,11 +247,65 @@ changes require a storage class that supports expansion. Changing the bucket,
 credentials, or storage class does not migrate existing data; plan those changes
 separately. This is a single-instance destination, not an off-cluster copy.
 
-No object expiration policy is configured. Monitor free space and define a
-Barman-aware retention policy that preserves the base backups and WAL needed for
-recovery. Backup-resource history alone is not a storage retention guarantee.
-Verify a successful backup and restoration with your deployed operator before
-relying on this feature.
+Backup retention is enabled by default when backups are enabled. A Kubernetes
+CronJob runs at **06:00 UTC daily**, keeping the latest **7 successful full
+backups**, including manual backups. Kubernetes 1.27+ is required for its explicit
+UTC time zone. Configure it independently of the full-backup schedule:
+
+```yaml
+backups:
+  enabled: true
+  retention:
+    enabled: true
+    keepLast: 7
+    schedule: "0 6 * * *"
+    dryRun: false
+```
+
+Cleanup uses the database image's `barman-cloud-backup-delete` with
+`REDUNDANCY <keepLast>` and the same minimum redundancy. Barman removes obsolete
+full backups and WAL no longer needed by retained backups; see
+[Barman cloud deletion](https://docs.pgbarman.org/release/3.15.0/user_guide/barman_cloud.html#barman-cloud-backup-delete).
+It does not apply generic object-age expiration, so the recovery chain for
+retained backups is preserved. Seven backups is a count, not a seven-day
+recovery window. If daily backups fail, the oldest retained backup and its WAL
+may remain much longer. Monitor available space and backup failures.
+
+Set `dryRun: true` to log the proposed deletions without removing objects, or set
+`retention.enabled: false` to disable cleanup. To inspect or trigger cleanup:
+
+```sh
+kubectl -n dune get cronjob dune-backup-retention
+kubectl -n dune create job --from=cronjob/dune-backup-retention \
+  "backup-retention-$(date +%s)"
+kubectl -n dune get jobs --sort-by=.metadata.creationTimestamp
+kubectl -n dune logs job/<retention-job-name>
+```
+
+The job reads the current world ID from `credentials.existingSecret`, imports the
+backup configuration and credentials, and only cleans that world's S3 prefix.
+It lists backup and restore requests before cleanup and skips the run if one is
+still active. An API error prevents deletion. The CronJob forbids overlapping
+scheduled runs. Schedule cleanup outside backup/restore operations: the status
+check is not a shared lock with the operator. Before a planned restore, suspend
+the CronJob and wait for any running cleanup job to finish:
+
+```sh
+kubectl -n dune patch cronjob dune-backup-retention --type merge \
+  -p '{"spec":{"suspend":true}}'
+```
+
+Resume afterward with the same patch using `false`. Avoid Helm/Argo CD changes
+that recreate the CronJob during this maintenance window. Manually created
+cleanup Jobs also need to finish; `concurrencyPolicy` only governs scheduled Jobs.
+
+Retention deletes storage objects, not Kubernetes `DatabaseBackup` resources.
+An old resource can still say `Succeeded` after its stored backup has expired;
+verify the selected identifier is still present in the Barman catalog before
+restoring. SeaweedFS reclaims deleted object space through background compaction,
+so PVC filesystem usage may fall later than the object deletion. Retention is
+not a hard disk quota and does not remove the backup PVC or credential Secrets.
+Verify a successful restoration before relying on this feature.
 
 Inspect backup requests and results in the release namespace:
 
@@ -265,6 +319,119 @@ Check each backup's status, including `phase` and `identifier`. The bundled
 operator's restore procedure in an isolated environment before relying on it.
 Keep `credentials.existingSecret` backed up securely alongside the database.
 These are database backups; they do not back up arbitrary shared-volume files.
+
+### Create a manual backup
+
+Keep `backups.enabled: true`, wait for the database to be ready, and choose the
+namespace and BattleGroup shown by the first command below. Replace the example
+BattleGroup value with your world ID:
+
+```sh
+NS=dune
+kubectl -n "$NS" get battlegroups.igw.funcom.com
+BG=replace-with-your-world-id
+
+kubectl -n "$NS" create -f - <<YAML
+apiVersion: igw.funcom.com/v1
+kind: DatabaseBackup
+metadata:
+  generateName: manual-backup-
+  labels:
+    igw.funcom.com/battlegroup-id: "$BG"
+spec:
+  battleGroup: "$BG"
+  originator: manual
+YAML
+
+kubectl -n "$NS" get databasebackups.igw.funcom.com --watch
+```
+
+The `igw.funcom.com/battlegroup-id` label is required by the operator's admission
+webhook. Watch the newly created resource until its phase is `Succeeded`, then
+press Ctrl+C to stop watching. `Failed` means that a backup was requested but did
+not complete. Inspect its status and runner pod:
+
+```sh
+BACKUP=manual-backup-replace-with-created-name
+kubectl -n "$NS" describe databasebackup "$BACKUP"
+POD=$(kubectl -n "$NS" get databasebackup "$BACKUP" \
+  -o jsonpath='{.status.runner.podName}')
+kubectl -n "$NS" logs "$POD" --all-containers --since=15m --tail=200
+kubectl -n "$NS" logs -l control-plane=database-controller-manager \
+  --all-containers --since=15m --tail=200 --prefix
+```
+
+### Restore an earlier game state
+
+A restore **replaces the current database** and requires downtime. Stop player
+activity and other database writers, and take a successful manual backup of the
+current state first. Keep the original world identity and credentials, the S3
+service and `backups.enabled: true`. Test this procedure in an isolated environment
+before using it on a live world; end-to-end restoration has not been validated by
+this chart's render tests.
+
+Use the namespace and BattleGroup variables from the manual backup example.
+List successful backups and their stored identifiers:
+
+```sh
+kubectl -n "$NS" get databasebackups.igw.funcom.com \
+  --sort-by=.metadata.creationTimestamp \
+  -o custom-columns='NAME:.metadata.name,WORLD:.spec.battleGroup,PHASE:.status.phase,FINISHED:.status.finishTime,IDENTIFIER:.status.identifier'
+
+BACKUP=replace-with-successful-backup-resource-name
+BACKUP_ID=$(kubectl -n "$NS" get databasebackup "$BACKUP" \
+  -o jsonpath='{.status.identifier}')
+```
+
+Select a `Succeeded` backup belonging to `$BG` and verify that `BACKUP_ID` is
+nonempty. `spec.backup` uses this **stored identifier**, rather than assuming that
+the Kubernetes resource name is the storage identifier.
+
+Retention may already have removed an older backup even though its Kubernetes
+resource still says `Succeeded`. List the live storage catalog from a running
+database pod and verify the selected identifier/name is still available:
+
+```sh
+POD=replace-with-running-database-pod-name
+kubectl -n "$NS" exec "$POD" -- sh -ec '
+  barman-cloud-backup-list --cloud-provider aws-s3 \
+    --endpoint-url "$AWS_ENDPOINT_URL" \
+    "s3://$BARMAN_CLOUD_BUCKET_NAME/artifacts/$BATTLEGROUP" database-backups
+'
+```
+
+Choose a UTC recovery time **after the selected base backup completed**, but
+before the changes you want to undo. Recovery needs the corresponding archived
+WAL as well as the base backup. Replace the example timestamp below with that
+time. Omitting `targetTime` lets the shipped restore script replay available WAL
+to its end, so selecting an old base backup alone does not necessarily roll the
+world back to its old state.
+
+```sh
+TARGET_TIME='2026-11-05T17:30:00Z' # Replace with your intended recovery time.
+: "${BACKUP_ID:?Select a successful backup with a nonempty stored identifier}"
+
+kubectl -n "$NS" create -f - <<YAML
+apiVersion: igw.funcom.com/v1
+kind: DatabaseRestore
+metadata:
+  generateName: manual-restore-
+  labels:
+    igw.funcom.com/battlegroup-id: "$BG"
+spec:
+  battleGroup: "$BG"
+  backup: "$BACKUP_ID"
+  targetTime: "$TARGET_TIME"
+  originator: manual
+YAML
+
+kubectl -n "$NS" get databaserestores.igw.funcom.com --watch
+```
+
+Wait for the new restore's phase to become `Succeeded` before reopening player
+access, then verify the intended world state. For a failed restore, inspect
+`kubectl -n "$NS" describe databaserestore <restore-name>` and the database
+operator's logs. Do not repeatedly submit restore requests while one is active.
 
 ### World settings
 
@@ -413,7 +580,7 @@ world:
 Partial overrides preserve that map's original memory limit: Survival has 12Gi,
 Deep Desert 15Gi, and other maps have 2Gi, 3Gi or 6Gi. By default, CPU limits and
 resource requests are omitted. Overrides affect existing maps and do not enable
-maps, increase replicas or change database/operator resources. All 35 bundled
+maps, increase replicas or change database/operator resources. All 38 bundled
 maps are supported; unknown names and resource keys are rejected.
 
 Quote CPU quantities (`"1"`, `"0.5"`, `"500m"`); CPU precision is limited to
@@ -568,7 +735,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/Corfus/dune-awakening-helm-chart.git
-    targetRevision: v0.2.6
+    targetRevision: v0.4.0
     path: .
     helm:
       releaseName: dune

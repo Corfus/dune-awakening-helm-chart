@@ -611,6 +611,15 @@
             },
             "CB_Arrakis_Generic_Sietch_Room": {
               "$ref": "#/definitions/mapResources"
+            },
+            "CB_Dungeon_TheFacility": {
+              "$ref": "#/definitions/mapResources"
+            },
+            "CB_Halloween_Event_Shipwreck_01": {
+              "$ref": "#/definitions/mapResources"
+            },
+            "PolarCap_1": {
+              "$ref": "#/definitions/mapResources"
             }
           }
         },
@@ -907,7 +916,8 @@
         "existingSecret",
         "bucket",
         "storage",
-        "image"
+        "image",
+        "retention"
       ],
       "properties": {
         "enabled": {
@@ -963,6 +973,33 @@
             "version": {
               "type": "string",
               "minLength": 1
+            }
+          }
+        },
+        "retention": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "keepLast",
+            "schedule",
+            "dryRun"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "keepLast": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "schedule": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^\\S+(\\s+\\S+){4}$"
+            },
+            "dryRun": {
+              "type": "boolean"
             }
           }
         }

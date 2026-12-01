@@ -390,6 +390,33 @@ spec:
                 maxY: 1
                 minX: 0
                 minY: 0
+            - map: CB_Dungeon_TheFacility
+              partitions:
+              - dimension: 0
+                disable: false
+                id: 36
+                maxX: 1
+                maxY: 1
+                minX: 0
+                minY: 0
+            - map: CB_Halloween_Event_Shipwreck_01
+              partitions:
+              - dimension: 0
+                disable: false
+                id: 37
+                maxX: 1
+                maxY: 1
+                minX: 0
+                minY: 0
+            - map: PolarCap_1
+              partitions:
+              - dimension: 0
+                disable: false
+                id: 38
+                maxX: 1
+                maxY: 1
+                minX: 0
+                minY: 0
             nodeSelector:{{ toYaml .Values.nodeSelector | nindent 14 }}
         utilities:
           metadata:
@@ -1750,6 +1777,123 @@ spec:
           storageMode: Combined
           terminationGracePeriodSeconds: 120
           nodeSelector:{{ toYaml .Values.nodeSelector | nindent 12 }}
+        - arguments:
+          - -FarmRegion=Europe
+          - -ini:engine:[FuncomLiveServices]:ServiceAuthToken=__DUNE_FLS_TOKEN__
+          - -RMQGameTlsEnabled=true
+          connectDirector: false
+          dedicatedScaling: true
+          connectionMode: AutoDiscovery
+          envSecretSelectors:
+          - matchLabels:
+              igw.funcom.com/env-for-server: default
+          ignoreUnreadyDatabase: false
+          image: {{ printf "%s/seabass-server:%s" (trimSuffix "/" .Values.images.registry) .Values.images.game.version | quote }}
+          map: CB_Dungeon_TheFacility
+          messageQueues:
+          - argumentNames:
+              hostname: --RMQGameHostname
+              port: --RMQGamePort
+            mode: Internal
+            port: amqp
+            serviceLabelSelector:
+              matchLabels:
+                messagequeue: game
+          - argumentNames:
+              hostname: --RMQAdminHostname
+              port: --RMQAdminPort
+            mode: Internal
+            port: amqp
+            serviceLabelSelector:
+              matchLabels:
+                messagequeue: admin
+          readinessPollMode: ServerStats
+          replicas: 0
+          resources:{{ include "dune.mapResources" (dict "root" . "map" "CB_Dungeon_TheFacility" "memory" "2Gi") | nindent 12 }}
+          restartMode: Individual
+          runCommand: /home/dune/run.sh
+          schedulerName: default-scheduler
+          storageMode: Combined
+          terminationGracePeriodSeconds: 120
+          nodeSelector:{{ toYaml .Values.nodeSelector | nindent 12 }}
+        - arguments:
+          - -FarmRegion=Europe
+          - -ini:engine:[FuncomLiveServices]:ServiceAuthToken=__DUNE_FLS_TOKEN__
+          - -RMQGameTlsEnabled=true
+          connectDirector: false
+          dedicatedScaling: true
+          connectionMode: AutoDiscovery
+          envSecretSelectors:
+          - matchLabels:
+              igw.funcom.com/env-for-server: default
+          ignoreUnreadyDatabase: false
+          image: {{ printf "%s/seabass-server:%s" (trimSuffix "/" .Values.images.registry) .Values.images.game.version | quote }}
+          map: CB_Halloween_Event_Shipwreck_01
+          messageQueues:
+          - argumentNames:
+              hostname: --RMQGameHostname
+              port: --RMQGamePort
+            mode: Internal
+            port: amqp
+            serviceLabelSelector:
+              matchLabels:
+                messagequeue: game
+          - argumentNames:
+              hostname: --RMQAdminHostname
+              port: --RMQAdminPort
+            mode: Internal
+            port: amqp
+            serviceLabelSelector:
+              matchLabels:
+                messagequeue: admin
+          readinessPollMode: ServerStats
+          replicas: 0
+          resources:{{ include "dune.mapResources" (dict "root" . "map" "CB_Halloween_Event_Shipwreck_01" "memory" "2Gi") | nindent 12 }}
+          restartMode: Individual
+          runCommand: /home/dune/run.sh
+          schedulerName: default-scheduler
+          storageMode: Combined
+          terminationGracePeriodSeconds: 120
+          nodeSelector:{{ toYaml .Values.nodeSelector | nindent 12 }}
+        - arguments:
+          - -FarmRegion=Europe
+          - -ini:engine:[FuncomLiveServices]:ServiceAuthToken=__DUNE_FLS_TOKEN__
+          - -RMQGameTlsEnabled=true
+          connectDirector: false
+          dedicatedScaling: true
+          connectionMode: AutoDiscovery
+          envSecretSelectors:
+          - matchLabels:
+              igw.funcom.com/env-for-server: default
+          ignoreUnreadyDatabase: false
+          image: {{ printf "%s/seabass-server:%s" (trimSuffix "/" .Values.images.registry) .Values.images.game.version | quote }}
+          map: PolarCap_1
+          messageQueues:
+          - argumentNames:
+              hostname: --RMQGameHostname
+              port: --RMQGamePort
+            mode: Internal
+            port: amqp
+            serviceLabelSelector:
+              matchLabels:
+                messagequeue: game
+          - argumentNames:
+              hostname: --RMQAdminHostname
+              port: --RMQAdminPort
+            mode: Internal
+            port: amqp
+            serviceLabelSelector:
+              matchLabels:
+                messagequeue: admin
+          readinessPollMode: ServerStats
+          replicas: 0
+          resources:{{ include "dune.mapResources" (dict "root" . "map" "PolarCap_1" "memory" "14Gi") | nindent 12 }}
+          restartMode: Individual
+          runCommand: /home/dune/run.sh
+          schedulerName: default-scheduler
+          storageMode: Combined
+          terminationGracePeriodSeconds: 120
+          nodeSelector:{{ toYaml .Values.nodeSelector | nindent 12 }}
         global:
           userIniConfig:
             mountPath: /home/dune/server/DuneSandbox/Saved/UserSettings
@@ -1845,6 +1989,7 @@ spec:
 
               [ InstancingModes ]
               DeepDesert_1=ClassicalInstancing
+              PolarCap_1=ClassicalInstancing
 
               [ CB_Dungeon_Hephaestus ]
               NumExtraServers = 0
@@ -1905,6 +2050,16 @@ spec:
 
               [ CB_Arrakis_Generic_Sietch_Room ]
               NumExtraServers = 0
+
+              [ CB_Dungeon_TheFacility ]
+              NumExtraServers = 0
+
+              [ CB_Halloween_Event_Shipwreck_01 ]
+              NumExtraServers = 0
+
+              [ PolarCap_1 ]
+              NumExtraServers = 0
+              MinServers = 0
 
               [ SH_Arrakeen ]
               NumExtraServers = 0
@@ -2098,7 +2253,7 @@ spec:
           key: fls-apikey
           name: server-gateway-secret
         build:
-          revision: {{ .Values.images.game.revision }}
+          revision: {{ .Values.images.game.revision | int64 }}
         configFiles:
           mountPath: /etc/app/conf.d
         dataCenter: Europe
