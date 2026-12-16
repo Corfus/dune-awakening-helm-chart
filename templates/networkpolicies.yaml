@@ -2,8 +2,21 @@
 {{- if not (semverCompare ">=1.25.0-0" .Capabilities.KubeVersion.Version) }}
 {{- fail "Network policies require Kubernetes 1.25+ and a CNI that supports NetworkPolicy endPort ranges" }}
 {{- end }}
-{{- if not .Values.networkPolicy.nodeCIDRs }}
-{{- fail "networkPolicy.nodeCIDRs must contain the node IP ranges used by upstream hostNetwork workloads" }}
+{{- if or (hasKey .Values.networkPolicy "nodeCIDRs") (hasKey .Values.networkPolicy "apiServerCIDRs") }}
+{{- fail "Remove legacy nodeCIDRs and apiServerCIDRs after checking host and webhook access" }}
+{{- end }}
+{{- if and (hasKey .Values.networkPolicy "playerCIDRs") (not .Values.networkPolicy.playerCIDRs) }}
+{{- fail "networkPolicy.playerCIDRs must be omitted for public access or contain at least one source range" }}
+{{- end }}
+{{- if .Values.networkPolicy.monitoring.enabled }}
+{{- if not .Values.networkPolicy.monitoring.ports }}
+{{- fail "networkPolicy.monitoring.ports must contain at least one port" }}
+{{- end }}
+{{- range .Values.networkPolicy.monitoring.ports }}
+{{- if not .port }}
+{{- fail "each networkPolicy.monitoring.ports entry must specify a port" }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if lt (int .Values.networkPolicy.game.endPort) (int .Values.networkPolicy.game.port) }}
 {{- fail "networkPolicy.game.endPort must be greater than or equal to networkPolicy.game.port" }}
@@ -23,49 +36,75 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: dune-allow-namespace
+  name: dune-allow-database
   namespace: {{ .Release.Namespace | quote }}
   annotations:
     argocd.argoproj.io/sync-wave: "-10"
 spec:
   podSelector:
-    matchExpressions:
-      - key: role
-        operator: NotIn
-        values: [igw-filebrowser]
-      - key: app.kubernetes.io/name
-        operator: NotIn
-        values: [dune-backups]
+    matchLabels:
+      role: igw-database
   policyTypes: [Ingress]
   ingress:
     - from:
-        # An empty podSelector alone selects pods in this namespace only.
-        - podSelector: {}
+        - podSelector:
+            matchExpressions:
+              - key: role
+                operator: In
+                values: [igw-server, igw-text-router, igw-server-gateway, igw-battlegroup-director]
+        - podSelector:
+            matchLabels:
+              control-plane: database-controller-manager
+        - podSelector:
+            matchExpressions:
+              - key: role
+                operator: In
+                values: [igw-database, igw-database-utility, igw-database-monitor, igw-database-pghero]
+      ports:
+        - protocol: TCP
+          port: 15432
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: dune-allow-nodes
+  name: dune-allow-internal-rmq
   namespace: {{ .Release.Namespace | quote }}
   annotations:
     argocd.argoproj.io/sync-wave: "-10"
 spec:
   podSelector:
-    matchExpressions:
-      - key: role
-        operator: NotIn
-        values: [igw-filebrowser]
-      - key: app.kubernetes.io/name
-        operator: NotIn
-        values: [dune-backups]
+    matchLabels:
+      role: igw-message-queue
   policyTypes: [Ingress]
   ingress:
     - from:
-        # Upstream hostNetwork clients may appear as node IPs, not pod peers.
-        {{- range .Values.networkPolicy.nodeCIDRs }}
-        - ipBlock:
-            cidr: {{ . | quote }}
-        {{- end }}
+        - podSelector:
+            matchExpressions:
+              - key: role
+                operator: In
+                values: [igw-server, igw-text-router, igw-server-gateway, igw-battlegroup-director]
+      ports:
+        - protocol: TCP
+          port: amqp
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dune-allow-rmq-auth
+  namespace: {{ .Release.Namespace | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  podSelector:
+    matchLabels:
+      role: igw-text-router
+  policyTypes: [Ingress]
+  ingress:
+    # The operator assigns the HTTP authentication endpoint.
+    - from:
+        - podSelector:
+            matchLabels:
+              role: igw-message-queue
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -80,15 +119,17 @@ spec:
       role: igw-server
   policyTypes: [Ingress]
   ingress:
-    - from:
-        {{- range .Values.networkPolicy.playerCIDRs }}
-        - ipBlock:
-            cidr: {{ . | quote }}
-        {{- end }}
-      ports:
+    - ports:
         - protocol: UDP
           port: {{ .Values.networkPolicy.game.port }}
           endPort: {{ .Values.networkPolicy.game.endPort }}
+      {{- with .Values.networkPolicy.playerCIDRs }}
+      from:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -104,43 +145,48 @@ spec:
       messagequeue: game
   policyTypes: [Ingress]
   ingress:
-    - from:
-        {{- range .Values.networkPolicy.playerCIDRs }}
-        - ipBlock:
-            cidr: {{ . | quote }}
-        {{- end }}
-      ports:
+    - ports:
         # Filter the container's named port (5672), not NodePort 31982.
         - protocol: TCP
           port: amqp
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: dune-allow-webhooks
-  namespace: {{ .Release.Namespace | quote }}
-  annotations:
-    argocd.argoproj.io/sync-wave: "-10"
-spec:
-  podSelector:
-    matchExpressions:
-      - key: control-plane
-        operator: In
-        values:
-          - battlegroup-controller-manager
-          - database-controller-manager
-          - server-controller-manager
-          - utilities-controller-manager
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        {{- range .Values.networkPolicy.apiServerCIDRs }}
+      {{- with .Values.networkPolicy.playerCIDRs }}
+      from:
+        {{- range . }}
         - ipBlock:
             cidr: {{ . | quote }}
         {{- end }}
-      ports:
-        - protocol: TCP
-          port: 9443
+      {{- end }}
+{{- if .Values.networkPolicy.calico.enabled }}
+{{- $hosts := "projectcalico.org/created-by == 'calico-kube-controllers' && has(kubernetes.io/hostname)" }}
+{{- $controlPlane := printf "%s && (has(node-role.kubernetes.io/control-plane) || has(node-role.kubernetes.io/master))" $hosts }}
+{{- $operators := "control-plane in {'battlegroup-controller-manager', 'database-controller-manager', 'server-controller-manager', 'utilities-controller-manager'}" }}
+{{- $rules := list
+  (dict "name" "database" "target" "role == 'igw-database'" "source" $hosts "port" 15432)
+  (dict "name" "admin-rmq" "target" "role == 'igw-message-queue' && messagequeue == 'admin'" "source" $hosts "port" "amqp")
+  (dict "name" "webhooks" "target" $operators "source" $controlPlane "port" 9443)
+}}
+{{- range $rules }}
+---
+apiVersion: projectcalico.org/v3
+kind: NetworkPolicy
+metadata:
+  name: dune-host-{{ .name }}
+  namespace: {{ $.Release.Namespace | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  selector: {{ .target | quote }}
+  types: [Ingress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: global()
+        selector: {{ .source | quote }}
+      destination:
+        ports: [{{ .port }}]
+{{- end }}
+{{- end }}
 {{- if .Values.networkPolicy.monitoring.enabled }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -152,13 +198,8 @@ metadata:
     argocd.argoproj.io/sync-wave: "-10"
 spec:
   podSelector:
-    matchExpressions:
-      - key: role
-        operator: NotIn
-        values: [igw-filebrowser]
-      - key: app.kubernetes.io/name
-        operator: NotIn
-        values: [dune-backups]
+    matchLabels:
+      role: igw-message-queue
   policyTypes: [Ingress]
   ingress:
     - from:

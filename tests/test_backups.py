@@ -93,13 +93,12 @@ class BackupTests(unittest.TestCase):
         checker = NetworkPolicyTests()
         for enabled in (False, True):
             result = self.render('--set', 'backups.enabled=true', '--namespace', 'custom-game',
-                                 '--set', f'networkPolicy.enabled={str(enabled).lower()}',
-                                 '--set-string', 'networkPolicy.nodeCIDRs[0]=192.0.2.10/32')
+                                 '--set', f'networkPolicy.enabled={str(enabled).lower()}')
             self.assertEqual(result.returncode, 0, result.stderr)
             policies = [d for d in yaml.safe_load_all(result.stdout)
                         if d and d['kind'] == 'NetworkPolicy']
             target = {'app.kubernetes.io/name': 'dune-backups'}
             self.assertTrue(checker.allowed(policies, target, 8333, namespace='custom-game'))
             for port in (8888, 9333, 9340, 18888, 19333, 19340):
-                for source in ({'namespace': 'custom-game'}, {'ip': '192.0.2.10'}, {}):
+                for source in ({'namespace': 'custom-game'}, {}):
                     self.assertFalse(checker.allowed(policies, target, port, **source))

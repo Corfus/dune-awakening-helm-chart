@@ -6,7 +6,7 @@ images:
     version: v1.7.0
   game:
     # Required tag; the numeric prefix supplies the advertised gateway revision.
-    version: 2194562-0-shipping
+    version: 2205802-0-shipping
   postgres:
     version: 17.4-alpine-fc-13
   yq:
@@ -29,16 +29,13 @@ credentials:
 # Optionally set node labels to restrict workload placement.
 nodeSelector: {}
 
-# Opt in after identifying trusted node IPs and verifying CNI enforcement.
-# Game servers and the file browser use upstream hostNetwork pods.
+# Check host traffic and operator labels before enabling namespace isolation.
 networkPolicy:
   enabled: false
-  # Required when enabled: narrow node /32 or /128 addresses are preferred.
-  # Host-networked clients need these exceptions for internal connections.
-  nodeCIDRs: []
-  playerCIDRs: ["0.0.0.0/0", "::/0"]
-  # API server traffic may be SNATed; narrow to its observed source addresses.
-  apiServerCIDRs: ["0.0.0.0/0", "::/0"]
+  # Omit playerCIDRs for public game ports, or supply a nonempty allowlist.
+  calico:
+    # Optional cross-node access requires the Calico v3 API and automatic host endpoints.
+    enabled: false
   game:
     port: 7777
     endPort: 7810
@@ -48,7 +45,7 @@ networkPolicy:
       matchLabels:
         kubernetes.io/metadata.name: monitoring
     podSelector: {}
-    # RabbitMQ Prometheus metrics. Add only the metrics ports you need.
+    # RabbitMQ Prometheus metrics. Applies only to RabbitMQ pods.
     ports:
       - protocol: TCP
         port: 15692

@@ -117,12 +117,12 @@ steamcmd \
   +quit
 ```
 
-The chart's current game image pin is `2194562-0-shipping` (depot manifest
-`2932948598877160302`); its operator image pin is `v1.7.0`. Use the downloaded
+The chart's current game image pin is `2205802-0-shipping` (depot manifest
+`2891045198348848323`); its operator image pin is `v1.7.0`. Use the downloaded
 package and the corresponding operator artifacts in your image build/publish
 process, tagging the resulting images with the versions configured in the chart.
 For example, a published game image might be
-`registry.example.com/dune-awakening-images/seabass-server:2194562-0-shipping`;
+`registry.example.com/dune-awakening-images/seabass-server:2205802-0-shipping`;
 set `images.registry` to `registry.example.com/dune-awakening-images`.
 See [Image configuration](#image-configuration) below for the full list of
 image names and tags the chart expects.
@@ -133,13 +133,13 @@ images:
   operators:
     version: "v1.7.0"
   game:
-    version: "2194562-0-shipping"
+    version: "2205802-0-shipping"
   postgres:
     version: "17.4-alpine-fc-13"
 ```
 
 This renders images such as
-`registry.example.com/dune-awakening-images/seabass-server:2194562-0-shipping`.
+`registry.example.com/dune-awakening-images/seabass-server:2205802-0-shipping`.
 The same registry supplies all four `igw-k8s-*-operator` images, `igw-postgres`,
 `seabass-server`, `seabass-server-bg-director`, `seabass-server-rabbitmq`,
 `seabass-server-gateway` and `seabass-server-text-router`.
@@ -150,8 +150,8 @@ Auxiliary images have separate registry and version values under `images.yq`,
 Unknown keys in `images` are rejected, including attempts to set image names.
 
 `images.game.version` is required and must start with a positive numeric build
-revision followed by a hyphen, such as `2194562-0-shipping`. The gateway revision
-is extracted automatically (`2194562` in this example). Coordinate upstream changes
+revision followed by a hyphen, such as `2205802-0-shipping`. The gateway revision
+is extracted automatically (`2205802` in this example). Coordinate upstream changes
 with CRDs, operator flags, webhook paths, the BattleGroup template and image pins;
 changing a tag alone does not migrate schemas. Values determine the rendered
 image references.
@@ -323,14 +323,22 @@ These are database backups; they do not back up arbitrary shared-volume files.
 
 ### Create a manual backup
 
-Keep `backups.enabled: true`, wait for the database to be ready, and choose the
-namespace and BattleGroup shown by the first command below. Replace the example
-BattleGroup value with your world ID:
+Keep `backups.enabled: true` and wait for the database to be ready. This command
+discovers the live BattleGroup name and aborts unless exactly one exists in the
+namespace. Change `NS=dune` if needed:
 
 ```sh
+(
 NS=dune
-kubectl -n "$NS" get battlegroups.igw.funcom.com
-BG=replace-with-your-world-id
+BG=$(
+  groups=$(kubectl -n "$NS" get battlegroups.igw.funcom.com -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}') || exit 1
+  set -- $groups
+  if [ "$#" -ne 1 ]; then
+    echo "Expected exactly one BattleGroup in $NS; found $#. Aborting." >&2
+    exit 1
+  fi
+  printf '%s' "$1"
+) || exit 1
 
 kubectl -n "$NS" create -f - <<YAML
 apiVersion: igw.funcom.com/v1
@@ -345,6 +353,7 @@ spec:
 YAML
 
 kubectl -n "$NS" get databasebackups.igw.funcom.com --watch
+)
 ```
 
 The `igw.funcom.com/battlegroup-id` label is required by the operator's admission
@@ -353,6 +362,7 @@ press Ctrl+C to stop watching. `Failed` means that a backup was requested but di
 not complete. Inspect its status and runner pod:
 
 ```sh
+NS=dune
 BACKUP=manual-backup-replace-with-created-name
 kubectl -n "$NS" describe databasebackup "$BACKUP"
 POD=$(kubectl -n "$NS" get databasebackup "$BACKUP" \
@@ -371,10 +381,11 @@ service and `backups.enabled: true`. Test this procedure in an isolated environm
 before using it on a live world; end-to-end restoration has not been validated by
 this chart's render tests.
 
-Use the namespace and BattleGroup variables from the manual backup example.
-List successful backups and their stored identifiers:
+Set your namespace, then list successful backups and their stored identifiers.
+The restore command below independently discovers the live BattleGroup:
 
 ```sh
+NS=dune
 kubectl -n "$NS" get databasebackups.igw.funcom.com \
   --sort-by=.metadata.creationTimestamp \
   -o custom-columns='NAME:.metadata.name,WORLD:.spec.battleGroup,PHASE:.status.phase,FINISHED:.status.finishTime,IDENTIFIER:.status.identifier'
@@ -384,7 +395,7 @@ BACKUP_ID=$(kubectl -n "$NS" get databasebackup "$BACKUP" \
   -o jsonpath='{.status.identifier}')
 ```
 
-Select a `Succeeded` backup belonging to `$BG` and verify that `BACKUP_ID` is
+Select a `Succeeded` backup belonging to your live BattleGroup and verify that `BACKUP_ID` is
 nonempty. `spec.backup` uses this **stored identifier**, rather than assuming that
 the Kubernetes resource name is the storage identifier.
 
@@ -409,6 +420,17 @@ to its end, so selecting an old base backup alone does not necessarily roll the
 world back to its old state.
 
 ```sh
+(
+NS=dune
+BG=$(
+  groups=$(kubectl -n "$NS" get battlegroups.igw.funcom.com -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}') || exit 1
+  set -- $groups
+  if [ "$#" -ne 1 ]; then
+    echo "Expected exactly one BattleGroup in $NS; found $#. Aborting." >&2
+    exit 1
+  fi
+  printf '%s' "$1"
+) || exit 1
 TARGET_TIME='2026-11-05T17:30:00Z' # Replace with your intended recovery time.
 : "${BACKUP_ID:?Select a successful backup with a nonempty stored identifier}"
 
@@ -427,6 +449,7 @@ spec:
 YAML
 
 kubectl -n "$NS" get databaserestores.igw.funcom.com --watch
+)
 ```
 
 Wait for the new restore's phase to become `Succeeded` before reopening player
@@ -608,6 +631,49 @@ kubectl -n dune get battlegroups,pods,pvc,svc
 kubectl -n dune logs deployment/battlegroupoperator-controller-manager
 ```
 
+To discover the live BattleGroup name and restart it without changing Helm
+values, run:
+
+```bash
+(
+NS=dune
+BG=$(
+  groups=$(kubectl -n "$NS" get battlegroups.igw.funcom.com -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}') || exit 1
+  set -- $groups
+  if [ "$#" -ne 1 ]; then
+    echo "Expected exactly one BattleGroup in $NS; found $#. Aborting." >&2
+    exit 1
+  fi
+  printf '%s' "$1"
+) || exit 1
+kubectl -n "$NS" create -f - <<EOF
+apiVersion: igw.funcom.com/v1
+kind: ServerRestart
+metadata:
+  generateName: manual-restart-
+spec:
+  mode: BattleGroup
+  battleGroup: "$BG"
+  reason: Manual restart
+EOF
+)
+```
+
+The bootstrap sets the live BattleGroup name from the `world-id` credential.
+This command discovers it and aborts if the namespace has zero or multiple
+BattleGroups.
+
+Replace `dune` with your namespace if needed. Each invocation creates a new
+restart request and disconnects players. The operator must be running and
+`world.stop` must be `false`. Watch the restart progress until the phase is
+`Succeeded` or `Failed`:
+
+```bash
+kubectl -n dune get serverrestarts -w
+```
+
+Press Ctrl+C to stop watching; the restart continues independently.
+
 Set `world.stop: true` and upgrade to stop the world through Funcom's operator;
 set it to false and upgrade to restart. After changing player login passwords,
 restart running maps through Funcom lifecycle controls to pick up launch arguments.
@@ -642,20 +708,53 @@ stay outside the chart directory.
 
 ## Network policies
 
-Policies are opt-in because upstream host-networked clients require trusted node IP
-exceptions specific to your cluster. Enable them in your values file after setting
-`nodeCIDRs` to the node addresses used for internal connections. Prefer individual
-`/32` IPv4 or `/128` IPv6 addresses; broad subnets also trust other machines in those
-subnets. This example uses documentation-only addresses; replace them with your own:
+Policies are opt-in. The following configuration uses only standard
+Kubernetes NetworkPolicies and requires no node or API server addresses.
 
 ```yaml
 networkPolicy:
   enabled: true
-  nodeCIDRs: ["192.0.2.10/32", "192.0.2.11/32"]
-  # Optional: restrict players instead of the default IPv4/IPv6 public access.
-  playerCIDRs: ["198.51.100.0/24"]
-  # Optional: restrict webhook callers to the API server's observed source IPs.
-  apiServerCIDRs: ["192.0.2.20/32"]
+```
+
+On a single node with a local control plane, this configuration relies on
+[Kubernetes allowing traffic from a pod's own node](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+Verify that the CNI treats the API server and host-networked game servers as
+local node clients. Other processes on that host can also reach the pods.
+
+For a remote control plane or workloads on multiple nodes, arrange access
+from the API server to operator webhooks on TCP 9443 and from host-networked
+game servers to PostgreSQL on TCP 15432 and admin RabbitMQ on TCP 5672.
+Missing access can block admission or world startup. Remove obsolete
+`nodeCIDRs` and `apiServerCIDRs` values before upgrading.
+
+**Optional Calico host rules.** Set `networkPolicy.calico.enabled: true`
+only if you need additional access from other nodes. This option requires the
+`projectcalico.org/v3` NetworkPolicy API and
+[automatic Calico HostEndpoints](https://docs.tigera.io/calico/latest/network-policy/hosts/kubernetes-nodes).
+Installing Calico alone does not guarantee either prerequisite. Check both
+before enabling the policies.
+
+```bash
+kubectl api-resources --api-group=projectcalico.org
+kubectl get hostendpoints.projectcalico.org -L projectcalico.org/created-by,kubernetes.io/hostname,node-role.kubernetes.io/control-plane,node-role.kubernetes.io/master
+```
+
+Verify that the API lists `networkpolicies` and that the host endpoints carry
+`projectcalico.org/created-by=calico-kube-controllers` and
+`kubernetes.io/hostname`. Webhook calls must originate from endpoints with
+the `node-role.kubernetes.io/control-plane` or `node-role.kubernetes.io/master`
+label. Calico tracks the node addresses. These rules trust processes on the
+selected hosts, including host-networked workloads. They cannot distinguish
+individual processes.
+
+The chart leaves cluster-wide host endpoints unchanged. If discovery lists
+only `crd.projectcalico.org/v1`, keep `networkPolicy.calico.enabled` disabled.
+
+To enable optional RabbitMQ metrics access, use the following values.
+
+```yaml
+networkPolicy:
+  enabled: true
   monitoring:
     enabled: true
     namespaceSelector:
@@ -669,22 +768,43 @@ networkPolicy:
         port: 15692
 ```
 
-When enabled, policies select all pods in the release namespace and deny incoming
-traffic except:
+The chart applies default-deny ingress to the release namespace and adds
+the following allowances.
 
-- Traffic from pods in the same namespace and trusted node IP ranges, to workloads
-  other than the file browser. These allowances preserve upstream internal traffic.
+- Optional Calico rules allow matching nodes to reach PostgreSQL on TCP 15432
+  and admin RabbitMQ on TCP 5672. Matching control-plane hosts can also reach
+  the four operator webhooks on TCP 9443.
+- Game servers, the text router, gateway and director in the release namespace
+  can reach PostgreSQL and RabbitMQ AMQP. The database controller, database pods
+  and database utilities including PgHero and the database monitor can also
+  reach PostgreSQL. RabbitMQ pods can reach the
+  text router for HTTP authentication on operator-assigned ports. That rule
+  restricts the source and destination pods but allows all ports between them.
+- When backups are enabled, a separate policy permits same-namespace S3 clients
+  on TCP 8333.
 - Player traffic to `role: igw-server` on UDP 7777–7810, configurable under
   `networkPolicy.game.port` and `endPort`.
 - Player traffic to `role: igw-message-queue, messagequeue: game` on the container's
   named TCP `amqp` port (5672), behind NodePort 31982. Admin RabbitMQ and management
   ports receive no public allowance.
-- Webhook calls to the four operators on TCP 9443. The default `apiServerCIDRs`
-  allows all source IPs on this port; narrow it using the source addresses visible
-  at the pods, accounting for SNAT and managed control planes.
-- Optional monitoring from pods matching both configured namespace and pod
-  selectors, only on configured ports. Monitoring defaults to disabled; port 15692
-  is RabbitMQ's Prometheus endpoint. The file browser is excluded.
+- Optional monitoring of RabbitMQ pods only, from pods matching both configured
+  selectors on the configured ports. The default metrics port is TCP 15692.
+
+Player ports accept all sources by default. To restrict them, supply a nonempty
+`networkPolicy.playerCIDRs` list. Include the observed source addresses of game
+servers and the gateway that need game AMQP. The gateway uses NodePort 31982.
+Source NAT can make external players appear to come from the same node as an
+internal client. Enforce player restrictions at the firewall before NAT in
+that case. Adding a node to `playerCIDRs` grants it both game AMQP and game UDP.
+
+Before rollout, compare `kubectl get pods -n <namespace> --show-labels` with
+the rendered selectors. In particular, verify the operator-created roles
+`igw-database`, `igw-database-utility`, `igw-database-monitor`,
+`igw-database-pghero`, `igw-server-gateway` and
+`igw-battlegroup-director`. Missing or different labels can block internal
+connections. On upgrade, ensure the old `dune-allow-namespace` and
+`dune-allow-nodes` policies are pruned. Keep the namespace dedicated to trusted
+workloads because anyone able to create pods can supply matching labels.
 
 The chart does not restrict outbound traffic, preserving DNS, Kubernetes API,
 storage and Funcom connections. It does not override existing egress restrictions.
@@ -698,8 +818,8 @@ file browser use `hostNetwork: true`; enforcement for these pods depends on the
 network plugin and may be bypassed. Node-originated traffic is also not fully
 restricted by ordinary NetworkPolicies. The file browser remains suspended and has
 no chart policy allowing ingress, but this cannot guarantee host-network isolation.
-Keep the node firewall in place. Policies are additive, so another policy can grant
-additional access. See the [Kubernetes NetworkPolicy documentation](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+Keep the node firewall in place. Kubernetes allow rules are additive. Calico
+policies also depend on tier and rule ordering. See the [Kubernetes NetworkPolicy documentation](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
 Before relying on these policies, verify player connectivity, map startup, RabbitMQ,
 webhook admission and monitoring in a test cluster. Confirm that a pod in another

@@ -21,10 +21,9 @@ helm template dune . --namespace dune-update-check --include-crds \
   > "$render_dir/custom.yaml"
 python3 tests/validate-render.py "$render_dir/custom.yaml" dune-update-check
 
-# Exercise the opt-in policies with an explicit trusted node address.
+# Exercise the opt-in policies using only the Kubernetes networking API.
 helm template dune . --namespace dune-update-check --include-crds \
   --set networkPolicy.enabled=true \
-  --set-string 'networkPolicy.nodeCIDRs[0]=192.0.2.10/32' \
   > "$render_dir/network.yaml"
 python3 tests/validate-render.py "$render_dir/network.yaml" dune-update-check
 
@@ -36,7 +35,6 @@ python3 tests/validate-render.py "$render_dir/world.yaml" dune
 # Exercise PVC-backed S3 backup wiring, including opt-in network policies.
 helm template dune . --namespace dune --include-crds \
   --set backups.enabled=true --set networkPolicy.enabled=true \
-  --set-string 'networkPolicy.nodeCIDRs[0]=192.0.2.10/32' \
   > "$render_dir/backups.yaml"
 python3 tests/validate-render.py "$render_dir/backups.yaml" dune
 
@@ -50,7 +48,6 @@ diff -u "$render_dir/default.yaml" "$render_dir/packaged.yaml"
 helm template dune "dist/dune-awakening-${chart_version}.tgz" \
   --namespace dune-update-check --include-crds \
   --set networkPolicy.enabled=true \
-  --set-string 'networkPolicy.nodeCIDRs[0]=192.0.2.10/32' \
   > "$render_dir/packaged-network.yaml"
 diff -u "$render_dir/network.yaml" "$render_dir/packaged-network.yaml"
 helm template dune "dist/dune-awakening-${chart_version}.tgz" \
@@ -62,6 +59,5 @@ diff -u "$render_dir/world.yaml" "$render_dir/packaged-world.yaml"
 helm template dune "dist/dune-awakening-${chart_version}.tgz" \
   --namespace dune --include-crds \
   --set backups.enabled=true --set networkPolicy.enabled=true \
-  --set-string 'networkPolicy.nodeCIDRs[0]=192.0.2.10/32' \
   > "$render_dir/packaged-backups.yaml"
 diff -u "$render_dir/backups.yaml" "$render_dir/packaged-backups.yaml"
